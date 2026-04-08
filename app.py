@@ -17,7 +17,11 @@ st.set_page_config(page_title="ULearn - GitHub Dashboard", page_icon="📊", lay
 REPO_OWNER = os.getenv("GITHUB_OWNER", "UnextFR")
 REPO_NAME = os.getenv("GITHUB_REPO_NAME", "ULearn")
 REPO_FULL = f"{REPO_OWNER}/{REPO_NAME}"
-TOKEN = os.getenv("GITHUB_TOKEN", st.secrets.get("GITHUB_TOKEN", ""))
+try:
+    _secret_token = st.secrets["GITHUB_TOKEN"]
+except (KeyError, FileNotFoundError):
+    _secret_token = ""
+TOKEN = os.getenv("GITHUB_TOKEN", "") or _secret_token
 
 if not TOKEN:
     st.error("Set GITHUB_TOKEN in Streamlit secrets or env var.")
@@ -33,7 +37,9 @@ REST_URL = "https://api.github.com"
 
 def gql(query, variables=None):
     resp = requests.post(GQL_URL, headers=HEADERS, json={"query": query, "variables": variables or {}})
-    resp.raise_for_status()
+    if resp.status_code != 200:
+        st.error(f"GitHub API error {resp.status_code}: {resp.text[:500]}")
+        st.stop()
     data = resp.json()
     if "errors" in data:
         st.error(f"GraphQL error: {data['errors']}")
