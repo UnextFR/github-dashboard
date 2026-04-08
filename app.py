@@ -198,6 +198,7 @@ def load_all():
                 additions
                 deletions
                 author { login }
+                commits { totalCount }
                 comments { totalCount }
                 reviews { totalCount }
               }
@@ -231,6 +232,7 @@ def load_all():
             "time_to_close_h": time_to_close,
             "additions": pr["additions"],
             "deletions": pr["deletions"],
+            "real_commits": pr["commits"]["totalCount"],
             "comments": pr["comments"]["totalCount"] + pr["reviews"]["totalCount"],
         })
     df_prs = pd.DataFrame(prs)
@@ -386,25 +388,108 @@ if st.sidebar.button("Refresh data"):
 
 st.title("ULearn - GitHub Activity Dashboard")
 
-k1, k2, k3, k4, k5, k6 = st.columns(6)
-k1.metric("Total Commits", len(df_c))
-k2.metric("Contributors", df_c["author"].nunique() if not df_c.empty else 0)
-k3.metric("Pull Requests", len(df_p))
-
+real_commits_total = int(df_p["real_commits"].sum()) if not df_p.empty else 0
 merged_count = len(df_p[df_p["state"] == "merged"]) if not df_p.empty else 0
-k4.metric("PRs Merged", merged_count)
-
+total_lines = int(df_p["additions"].sum() + df_p["deletions"].sum()) if not df_p.empty else 0
 avg_close = df_p["time_to_close_h"].mean() if not df_p.empty and df_p["time_to_close_h"].notna().any() else 0
+
+k1, k2, k3, k4, k5, k6 = st.columns(6)
+k1.metric("Real Commits", real_commits_total, help="Total commits across all PR branches (before squash)")
+k2.metric("Squash Commits", len(df_c), help="Commits on main (after squash merge)")
+k3.metric("Pull Requests", len(df_p))
+k4.metric("PRs Merged", merged_count)
 k5.metric("Avg PR Close (h)", f"{avg_close:.1f}")
-k6.metric("Issues", len(df_i))
+k6.metric("Lines Changed", f"{total_lines:,}")
 
 st.divider()
 
 # ---------------------------------------------------------------------------
-# Commits
+# Real Development Activity (PR-based, not squash-affected)
 # ---------------------------------------------------------------------------
 
-st.header("Commits")
+st.header("Real Development Activity")
+st.caption("Based on PR data — reflects actual work before squash merge")
+
+if not df_p.empty:
+    col1, col2 = st.columns(2)
+
+    with col1:
+        # Real commits per author (sum of commits in their PRs)
+        real_by_author = df_p.groupby("author").agg(
+            real_commits=("real_commits", "sum"),
+            prs=("number", "count"),
+            additions=("additions", "sum"),
+            deletions=("deletions", "sum"),
+        ).reset_index()
+        real_by_author = real_by_author.sort_values("real_commits", ascending=True)
+        fig = px.bar(real_by_author, x="real_commits", y="author", orientation="h",
+                     title="Real Commits by Author (before squash)", color="real_commits",
+                     color_continuous_scale="Viridis")
+        fig.update_layout(yaxis={"categoryorder": "total ascending"}, showlegend=False)
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        # Lines changed per author (from PRs)
+        lines_by_author = df_p.groupby("author").agg(
+            additions=("additions", "sum"),
+            deletions=("deletions", "sum"),
+        ).reset_index()
+        lines_by_author = lines_by_author.sort_values("additions", ascending=True)
+        fig = go.Figure()
+        fig.add_trace(go.Bar(y=lines_by_author["author"], x=lines_by_author["additions"],
+                             name="Additions", orientation="h", marker_color="#22c55e"))
+        fig.add_trace(go.Bar(y=lines_by_author["author"], x=lines_by_author["deletions"],
+                             name="Deletions", orientation="h", marker_color="#ef4444"))
+        fig.update_layout(title="Lines Changed by Author (from PRs)", barmode="group",
+                          xaxis_title="Lines", yaxis_title="")
+        st.plotly_chart(fig, use_container_width=True)
+
+    # Weekly real commits (from merged PRs)
+    merged_prs = df_p[df_p["state"] == "merged"].copy()
+    if not merged_prs.empty:
+        weekly_real = merged_prs.set_index("merged_at").resample("W").agg(
+            real_commits=("real_commits", "sum"),
+            additions=("additions", "sum"),
+            deletions=("deletions", "sum"),
+        ).reset_index()
+        fig = go.Figure()
+        fig.add_trace(go.Bar(x=weekly_real["merged_at"], y=weekly_real["real_commits"],
+                             name="Real Commits", marker_color="#6366f1"))
+        fig.update_layout(title="Real Commits per Week (from merged PRs)", xaxis_title="", yaxis_title="Commits")
+        st.plotly_chart(fig, use_container_width=True)
+
+        # Weekly lines changed
+        fig = go.Figure()
+        fig.add_trace(go.Bar(x=weekly_real["merged_at"], y=weekly_real["additions"],
+                             name="Additions", marker_color="#22c55e"))
+        fig.add_trace(go.Bar(x=weekly_real["merged_at"], y=-weekly_real["deletions"],
+                             name="Deletions", marker_color="#ef4444"))
+        fig.update_layout(title="Lines Changed per Week (from merged PRs)", barmode="relative",
+                          xaxis_title="", yaxis_title="Lines")
+        st.plotly_chart(fig, use_container_width=True)
+
+    # Summary table
+    st.subheader("Contributor Summary")
+    summary_pr = df_p.groupby("author").agg(
+        real_commits=("real_commits", "sum"),
+        prs_total=("number", "count"),
+        additions=("additions", "sum"),
+        deletions=("deletions", "sum"),
+        avg_pr_size=("additions", "mean"),
+    ).reset_index()
+    summary_pr["net_lines"] = summary_pr["additions"] - summary_pr["deletions"]
+    summary_pr["avg_pr_size"] = summary_pr["avg_pr_size"].astype(int)
+    summary_pr = summary_pr.sort_values("real_commits", ascending=False)
+    st.dataframe(summary_pr, use_container_width=True, hide_index=True)
+
+st.divider()
+
+# ---------------------------------------------------------------------------
+# Commits (main branch - squashed)
+# ---------------------------------------------------------------------------
+
+st.header("Commits (main branch)")
+st.caption("Squash-merged commits — see 'Real Development Activity' above for actual work")
 
 col1, col2 = st.columns(2)
 
