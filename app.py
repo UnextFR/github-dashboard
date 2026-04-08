@@ -36,7 +36,13 @@ REST_URL = "https://api.github.com"
 # ---------------------------------------------------------------------------
 
 def gql(query, variables=None):
-    resp = requests.post(GQL_URL, headers=HEADERS, json={"query": query, "variables": variables or {}})
+    import time as _time
+    for attempt in range(3):
+        resp = requests.post(GQL_URL, headers=HEADERS, json={"query": query, "variables": variables or {}})
+        if resp.status_code == 502:
+            _time.sleep(2 * (attempt + 1))
+            continue
+        break
     if resp.status_code != 200:
         st.error(f"GitHub API error {resp.status_code}: {resp.text[:500]}")
         st.stop()
@@ -193,7 +199,7 @@ def load_all():
         """
         query($owner: String!, $name: String!, $cursor: String) {
           repository(owner: $owner, name: $name) {
-            pullRequests(first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+            pullRequests(first: 30, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
               nodes {
                 number
                 title
